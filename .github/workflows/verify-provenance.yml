@@ -28,8 +28,10 @@ defaults:
 env:
   # Every accepted DPG key's SHA-256 DER fingerprint. On a key rotation, add the new key's
   # fingerprint and its PEM under .github/keys/, and keep the old ones so older tags still verify.
+  # The list also holds the key the publishing build signs with.
   DPG_KEY_SHA256S: >-
     6bce0a45a2caeef7bd185bcb887a4f469279da97b9254e34a5b8e9e349498041
+    f5ffc38bb7acd59bcb557fed0ed1db0ef17f5783020c5ae2aab80b53c6a7b856
   BUNDLE_REGISTRY: 544741663861.dkr.ecr.eu-central-1.amazonaws.com
   # Tags published before provenance existed; the schedule skips them.
   UNATTESTED_TAGS: >-
