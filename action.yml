@@ -136,13 +136,13 @@ inputs:
     default: "false"
   allow-untrusted:
     description: >-
-      Accept the Develocity endpoint's TLS certificate without verifying it:
-      for the short-lived token exchange, for the AC CLI download from an Edge
-      node at that endpoint, and for the AC CLI itself
-      (--allow-untrusted-server). A cli-repository mirror, and any redirect
-      away from the endpoint, are still verified. Defaults to false; enable
-      only for a self-signed or internal certificate you cannot install on the
-      runner. Matches the Jenkins plugin's allowUntrusted.
+      Accept the Develocity endpoint's TLS certificate without verifying its
+      chain or the host it names. This covers the short-lived token exchange,
+      the AC CLI download from an Edge node at that endpoint, and the AC CLI
+      itself (--allow-untrusted-server). The action still verifies a
+      cli-repository mirror and any redirect away from the endpoint. Defaults to
+      false. Enable it only for a self-signed or internal certificate you cannot
+      install on the runner. Matches the Jenkins plugin's allowUntrusted.
     required: false
     default: "false"
   cli-repository-allow-insecure:

@@ -10,7 +10,7 @@
   "layers": [
     {
       "mediaType": "application/vnd.oci.image.layer.v1.tar",
-      "digest": "sha256:8c2e3e7f006fc8be818c169ae30db6e08b0e377d1e485820cb0d90caa74d91ab",
+      "digest": "sha256:1ab3e72d2356022483ec47f259a2293c895128aa0a93a80a5d57846b462dccf9",
       "size": 1349632
     }
   ],

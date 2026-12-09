@@ -1,6 +1,6 @@
 {
-  "version": "1.10.0",
-  "sha256": "664bfb44046db0fccb2518fff2e38eaa4c3e1ec2265adc54de6f3f30ee869db3",
+  "version": "1.11.0",
+  "sha256": "8e52df56856204ca153b31653ce7960ba1ce2c241b0d2400bfce4d19ad327c82",
   "minimumJdkVersion": 21,
   "minimumEdgeVersionForAssetServing": "2.3.0",
   "knownVersions": {
@@ -30,6 +30,9 @@
     },
     "1.9.0": {
       "sha256": "dc53cbb291e1ccc775365a7548fdd8e6f1d02333b35230a9d0b8d0128e1715e6"
+    },
+    "1.10.0": {
+      "sha256": "664bfb44046db0fccb2518fff2e38eaa4c3e1ec2265adc54de6f3f30ee869db3"
     }
   }
 }
