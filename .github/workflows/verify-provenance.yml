@@ -2,7 +2,7 @@ name: Verify provenance
 
 # Runs the default branch's definition: workflow_run, schedule, and a dispatch from the default
 # branch never execute workflow files from the tag under verification. Each tag is checked out
-# into candidate/ and the DPG public keys are read from the default branch, pinned by fingerprint.
+# into candidate/ and the public keys are read from the default branch, pinned by fingerprint.
 # A tag whose own tree drops provenance-tag-pushed.yml starts no workflow_run, so the daily
 # schedule re-verifies every tag that matches the release pattern.
 
@@ -26,10 +26,10 @@ defaults:
     shell: bash
 
 env:
-  # Every accepted DPG key's SHA-256 DER fingerprint. On a key rotation, add the new key's
+  # Every accepted key's SHA-256 DER fingerprint. On a key rotation, add the new key's
   # fingerprint and its PEM under .github/keys/, and keep the old ones so older tags still verify.
   # The list also holds the key the publishing build signs with.
-  DPG_KEY_SHA256S: >-
+  PINNED_KEY_SHA256S: >-
     6bce0a45a2caeef7bd185bcb887a4f469279da97b9254e34a5b8e9e349498041
     f5ffc38bb7acd59bcb557fed0ed1db0ef17f5783020c5ae2aab80b53c6a7b856
     31b6beefc757919cd8f4162c1a1b7edc0239d58b4064426ffde06fd3429f69c5
@@ -95,21 +95,21 @@ jobs:
           path: candidate
           persist-credentials: false
 
-      - name: Select the pinned DPG public key the envelope names
+      - name: Select the pinned public key the envelope names
         run: |
           ENVELOPE_KEYID=$(jq -r '.signatures[0].keyid' attestation.dsse.json)
           case "$ENVELOPE_KEYID" in ''|null) exit 1 ;; esac
-          DPG_KEY=
+          PINNED_KEY=
           for KEY_FILE in "$GITHUB_WORKSPACE"/trusted/.github/keys/*.pem; do
             KEY_SHA256=$(openssl pkey -pubin -in "$KEY_FILE" -outform DER | openssl dgst -sha256 | sed 's/^.* //')
-            for PINNED_SHA256 in $DPG_KEY_SHA256S; do
+            for PINNED_SHA256 in $PINNED_KEY_SHA256S; do
               if [ "$KEY_SHA256" = "$PINNED_SHA256" ] && [ "${PINNED_SHA256:0:6}" = "$ENVELOPE_KEYID" ]; then
-                DPG_KEY=$KEY_FILE
+                PINNED_KEY=$KEY_FILE
               fi
             done
           done
-          [ -n "$DPG_KEY" ]
-          echo "DPG_KEY=$DPG_KEY" >> "$GITHUB_ENV"
+          [ -n "$PINNED_KEY" ]
+          echo "PINNED_KEY=$PINNED_KEY" >> "$GITHUB_ENV"
 
       - name: Verify the DSSE envelope signature
         run: |
@@ -126,7 +126,7 @@ jobs:
           printf 'DSSEv1 %s %s %s ' "$TYPE_LEN" "$PAYLOAD_TYPE" "$PAYLOAD_LEN" > "$RUNNER_TEMP/pae.bin"
           cat "$RUNNER_TEMP/payload.json" >> "$RUNNER_TEMP/pae.bin"
           echo -n "$SIG_B64" | base64 -d > "$RUNNER_TEMP/sig.bin"
-          openssl pkeyutl -verify -pubin -inkey "$DPG_KEY" -rawin -in "$RUNNER_TEMP/pae.bin" -sigfile "$RUNNER_TEMP/sig.bin"
+          openssl pkeyutl -verify -pubin -inkey "$PINNED_KEY" -rawin -in "$RUNNER_TEMP/pae.bin" -sigfile "$RUNNER_TEMP/sig.bin"
           [ "$(jq -r '._type' "$RUNNER_TEMP/payload.json")" = "https://in-toto.io/Statement/v1" ]
           [ "$(jq -r '.predicateType' "$RUNNER_TEMP/payload.json")" = "https://gradle.com/attestation/publish-repositories/v1" ]
 
