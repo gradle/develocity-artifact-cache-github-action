@@ -100,6 +100,47 @@ two things matter:
       - run: ./gradlew build
 ```
 
+On `gradle/actions` 6.5.0 or newer, `setup-gradle` also authenticates with workload identity
+when `develocity-url` is set and no access key is configured, so both actions can use
+[workload identity](#workload-identity) instead. Grant the job `id-token: write` once and give
+neither action a key: each mints its own OIDC token, `setup-gradle` for `develocity-url` and
+this action for `develocity-edge-url`. This action never reads the `DEVELOCITY_ACCESS_KEY`
+that `setup-gradle` exports.
+
+```yaml
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          develocity-url: https://develocity.example.com
+          cache-provider: external # defer dependency caching to the Artifact Cache action
+
+      - uses: gradle/develocity-artifact-cache-github-action@v1
+        with:
+          develocity-edge-url: https://develocity.example.com
+
+      - run: ./gradlew build
+```
+
+`setup-gradle` uses `develocity-url` exactly as written as the token's audience, while this
+action uses the origin of its endpoint. Write both URLs without a path or trailing slash, as
+above, and one workload identity rule serves both. When they differ, for example because the
+Edge has its own host, set `develocity-oidc-audience` to the `setup-gradle` audience or add a
+rule for each audience.
+
+One rule for both actions is the simpler setup. A token gets the grants of every rule it
+matches, and `setup-gradle` exports its token to every later step, so with one rule that token
+can use the Artifact Cache as well. To keep Artifact Cache access out of that exported token,
+give this action an audience of its own with `develocity-oidc-audience` (such as
+`https://develocity.example.com/artifact-cache`), and grant Artifact Cache access only through a
+rule with that audience. This limits the exported token, not the steps: `id-token: write`
+applies to the whole job, so any later step can still request its own OIDC token for that
+audience.
+
 ## Inputs
 
 | Input | Required | Default | Description |
@@ -243,9 +284,9 @@ and the post step mints a new one for the store. `develocity-token-expiry` gover
 each Develocity token lives.
 
 The action's token is not shared with other steps. If a later step needs Develocity too (for
-example `setup-gradle`, to publish Build Scans), it needs its own credential. Workflows that
-mint an OIDC token for such a step can pass the same token to this action's
-`develocity-access-key`, in `host=token` form.
+example `setup-gradle`, to publish Build Scans), it needs its own credential. `setup-gradle`
+6.5.0 and newer authenticates with workload identity when it has no access key (see
+[Using with `setup-gradle`](#using-with-setup-gradle)).
 
 ### Short-lived access tokens
 
@@ -263,8 +304,8 @@ The action does **not** set `DEVELOCITY_ACCESS_KEY` (or the token) for any other
 action shouldn't propagate credentials to the rest of the build, and — unlike Gradle, which
 has `setup-gradle` — other build tools have no equivalent that would expect it. If a later step
 needs to authenticate with Develocity (for example, to publish a Build Scan), give it its own
-credentials: `setup-gradle`, for instance, performs the same key-to-short-lived-token exchange
-and exports it for Gradle builds.
+credentials: `setup-gradle`, for instance, exchanges an access key, or from 6.5.0 an OIDC
+token, for a short-lived token and exports it for Gradle builds.
 
 The token is not kept between steps. The post step exchanges the credential again for the
 store, so no token is saved in the job's state and none outlives the step that uses it. Each
@@ -315,10 +356,12 @@ tampered tag can't change how it is checked. A tag can avoid starting a run by d
 signal workflow from its own tree, so the workflow also re-verifies every attested tag daily.
 The workflow checks:
 
-1. that the envelope's keyid selects a DPG public key from `.github/keys/` on the default
+1. that the envelope's keyid selects a pinned public key from `.github/keys/` on the default
    branch whose SHA-256 fingerprint is pinned. The keyid is not signed; it only chooses which
-   pinned key the signature must verify against. Keys are kept after a rotation, so older tags
-   still verify;
+   pinned key the signature must verify against. The keyid is the first 6 hex characters of
+   the signing key's fingerprint. The publishing build signs envelopes with its current key;
+   older tags carry the signature of an earlier pinned key. Keys are kept after a rotation,
+   so older tags still verify;
 2. the Ed25519 signature over the DSSE envelope (`attestation.dsse.json`) with that key, and
    that the envelope carries an in-toto statement with the expected predicate type;
 3. that the envelope's subject names this artifact, the registry it is published to, and the
@@ -352,31 +395,32 @@ tag, and run the script from the root of the clone with `TAG` set to that tag, f
 #!/usr/bin/env bash
 set -euo pipefail
 TAG=${TAG:?set TAG to the tag you checked out}
-DPG_KEY_SHA256S="6bce0a45a2caeef7bd185bcb887a4f469279da97b9254e34a5b8e9e349498041"
+# Mirrors the fingerprints pinned in .github/workflows/verify-provenance.yml on the default branch; update both together
+PINNED_KEY_SHA256S="6bce0a45a2caeef7bd185bcb887a4f469279da97b9254e34a5b8e9e349498041 f5ffc38bb7acd59bcb557fed0ed1db0ef17f5783020c5ae2aab80b53c6a7b856 31b6beefc757919cd8f4162c1a1b7edc0239d58b4064426ffde06fd3429f69c5"
 BUNDLE_REGISTRY=544741663861.dkr.ecr.eu-central-1.amazonaws.com
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-# Resolve the tag under verification and the default branch's DPG public keys
+# Resolve the tag under verification and the default branch's pinned public keys
 TAG_PATTERN='^(v[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.-]*|snapshot)$'
 [[ "$TAG" =~ $TAG_PATTERN ]]
 KEYS_DIR="$WORK_DIR/keys"
 mkdir -p "$KEYS_DIR"
 git archive origin/HEAD .github/keys | tar -x -C "$KEYS_DIR" --strip-components=2
 
-# Select the pinned DPG public key the envelope names
+# Select the pinned public key the envelope's keyid names
 ENVELOPE_KEYID=$(jq -r '.signatures[0].keyid' attestation.dsse.json)
 case "$ENVELOPE_KEYID" in ''|null) exit 1 ;; esac
-DPG_KEY=
+PINNED_KEY=
 for KEY_FILE in "$KEYS_DIR"/*.pem; do
   KEY_SHA256=$(openssl pkey -pubin -in "$KEY_FILE" -outform DER | openssl dgst -sha256 | sed 's/^.* //')
-  for PINNED_SHA256 in $DPG_KEY_SHA256S; do
+  for PINNED_SHA256 in $PINNED_KEY_SHA256S; do
     if [ "$KEY_SHA256" = "$PINNED_SHA256" ] && [ "${PINNED_SHA256:0:6}" = "$ENVELOPE_KEYID" ]; then
-      DPG_KEY=$KEY_FILE
+      PINNED_KEY=$KEY_FILE
     fi
   done
 done
-[ -n "$DPG_KEY" ]
+[ -n "$PINNED_KEY" ]
 
 # Verify the DSSE envelope signature
 PAYLOAD_TYPE=$(jq -r '.payloadType' attestation.dsse.json)
@@ -392,7 +436,7 @@ TYPE_LEN=$(printf '%s' "$PAYLOAD_TYPE" | wc -c | tr -d ' ')
 printf 'DSSEv1 %s %s %s ' "$TYPE_LEN" "$PAYLOAD_TYPE" "$PAYLOAD_LEN" > "$WORK_DIR/pae.bin"
 cat "$WORK_DIR/payload.json" >> "$WORK_DIR/pae.bin"
 echo -n "$SIG_B64" | base64 -d > "$WORK_DIR/sig.bin"
-openssl pkeyutl -verify -pubin -inkey "$DPG_KEY" -rawin -in "$WORK_DIR/pae.bin" -sigfile "$WORK_DIR/sig.bin"
+openssl pkeyutl -verify -pubin -inkey "$PINNED_KEY" -rawin -in "$WORK_DIR/pae.bin" -sigfile "$WORK_DIR/sig.bin"
 [ "$(jq -r '._type' "$WORK_DIR/payload.json")" = "https://in-toto.io/Statement/v1" ]
 [ "$(jq -r '.predicateType' "$WORK_DIR/payload.json")" = "https://gradle.com/attestation/publish-repositories/v1" ]
 
